@@ -1,7 +1,7 @@
 /** AssemblyAI: upload the audio, start a transcript job, poll until it finishes. */
 import { z } from "zod";
 import { readFile } from "node:fs/promises";
-import { joinUrl, ProviderError, requestJson, sleep } from "./http.js";
+import { joinUrl, ProviderError, requestJson, sleep, uploadProgress } from "./http.js";
 import { groupWordsIntoSegments, toTimeline } from "../chunking.js";
 import type { AudioInput, EngineOutput } from "./common.js";
 
@@ -42,6 +42,9 @@ export async function transcribeAssemblyAI(
       joinUrl(base, "v2/upload"),
       { method: "POST", headers: { ...auth, "Content-Type": "application/octet-stream" }, body: new Uint8Array(audio) },
       input.signal,
+      undefined,
+      undefined,
+      uploadProgress(input.onProgress, 0.2),
     ),
   );
   if (!up.success) throw new ProviderError(provider, 200, "upload answer had no upload_url");

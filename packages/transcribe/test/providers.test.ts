@@ -180,6 +180,24 @@ describe("deepgram", () => {
     server = await fakeServer((_req, res) => json(res, { err_msg: SECRET_TEXT }, 402));
     await expectSafeError(transcribeDeepgram(await audioInput(1), { apiKey: KEY, baseUrl: server.url }), "deepgram", 402);
   });
+
+  it("reports strictly increasing upload progress before the answer", async () => {
+    let sawUploadBeforeAnswer = false;
+    const input = await audioInput(10);
+    server = await fakeServer((_req, res) => {
+      sawUploadBeforeAnswer = input.progress.some((p) => p > 0 && p <= 0.9);
+      json(res, { results: { utterances: [{ start: 0, end: 1, transcript: "ok" }] } });
+    });
+    await transcribeDeepgram(input, { apiKey: KEY, baseUrl: server.url });
+    expect(sawUploadBeforeAnswer).toBe(true);
+    const uploadSteps = input.progress.slice(0, -1);
+    expect(uploadSteps.length).toBeGreaterThan(1);
+    for (let i = 1; i < uploadSteps.length; i++) {
+      expect(uploadSteps[i]).toBeGreaterThan(uploadSteps[i - 1]);
+    }
+    expect(uploadSteps.at(-1)).toBeCloseTo(0.9, 5);
+    expect(input.progress.at(-1)).toBe(1);
+  });
 });
 
 describe("assemblyai", () => {
@@ -248,6 +266,29 @@ describe("assemblyai", () => {
     server = await fakeServer((_req, res) => json(res, { error: SECRET_TEXT }, 401));
     await expectSafeError(transcribeAssemblyAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url }), "assemblyai", 401);
   });
+
+  it("reports strictly increasing upload progress before polling", async () => {
+    let uploadStepsBeforePoll: number[] = [];
+    const input = await audioInput(10);
+    server = await fakeServer((req, res) => {
+      if (req.url === "/v2/upload") {
+        uploadStepsBeforePoll = [...input.progress];
+        return json(res, { upload_url: "u" });
+      }
+      if (req.method === "POST") return json(res, { id: "t4", status: "processing" });
+      return json(res, { id: "t4", status: "completed", utterances: [{ text: "ok", start: 0, end: 500 }] });
+    });
+    await transcribeAssemblyAI(input, { apiKey: KEY, baseUrl: server.url }, { pollIntervalMs: 5 });
+    expect(uploadStepsBeforePoll.length).toBeGreaterThan(1);
+    for (let i = 1; i < uploadStepsBeforePoll.length; i++) {
+      expect(uploadStepsBeforePoll[i]).toBeGreaterThan(uploadStepsBeforePoll[i - 1]);
+    }
+    expect(uploadStepsBeforePoll.at(-1)).toBeCloseTo(0.2, 5);
+    for (let i = 1; i < input.progress.length; i++) {
+      expect(input.progress[i]).toBeGreaterThanOrEqual(input.progress[i - 1]);
+    }
+    expect(input.progress.at(-1)).toBe(1);
+  });
 });
 
 describe("elevenlabs", () => {
@@ -284,6 +325,24 @@ describe("elevenlabs", () => {
   it("reports HTTP errors safely", async () => {
     server = await fakeServer((_req, res) => json(res, { detail: SECRET_TEXT }, 422));
     await expectSafeError(transcribeElevenLabs(await audioInput(1), { apiKey: KEY, baseUrl: server.url }), "elevenlabs", 422);
+  });
+
+  it("reports strictly increasing upload progress before the answer", async () => {
+    let sawUploadBeforeAnswer = false;
+    const input = await audioInput(10);
+    server = await fakeServer((_req, res) => {
+      sawUploadBeforeAnswer = input.progress.some((p) => p > 0 && p <= 0.9);
+      json(res, { words: [{ text: "ok", start: 0, end: 0.5, type: "word" }] });
+    });
+    await transcribeElevenLabs(input, { apiKey: KEY, baseUrl: server.url });
+    expect(sawUploadBeforeAnswer).toBe(true);
+    const uploadSteps = input.progress.slice(0, -1);
+    expect(uploadSteps.length).toBeGreaterThan(1);
+    for (let i = 1; i < uploadSteps.length; i++) {
+      expect(uploadSteps[i]).toBeGreaterThan(uploadSteps[i - 1]);
+    }
+    expect(uploadSteps.at(-1)).toBeCloseTo(0.9, 5);
+    expect(input.progress.at(-1)).toBe(1);
   });
 });
 

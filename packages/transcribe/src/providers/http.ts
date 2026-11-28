@@ -72,7 +72,25 @@ async function bodyBytes(url: string, init: RequestInit): Promise<{ bytes: Uint8
   return { bytes: new Uint8Array(await r.arrayBuffer()), contentType: r.headers.get("content-type") };
 }
 
-async function send(provider: string, url: string, init: RequestInit, signal: AbortSignal | undefined, timing: RequestTiming): Promise<Sent> {
+export function uploadProgress(onProgress: ((fraction: number) => void) | undefined, share: number): ((sent: number, total: number) => void) | undefined {
+  if (!onProgress) return undefined;
+  let last = 0;
+  return (sent, total) => {
+    if (total <= 0) return;
+    const next = Math.min(share, Math.max(last, (sent / total) * share));
+    last = next;
+    onProgress(next);
+  };
+}
+
+async function send(
+  provider: string,
+  url: string,
+  init: RequestInit,
+  signal: AbortSignal | undefined,
+  timing: RequestTiming,
+  onUploadProgress?: (sent: number, total: number) => void,
+): Promise<Sent> {
   const idleMs = timing.idleMs ?? PROVIDER_IDLE_TIMEOUT_MS;
   const answerWaitMs = timing.answerWaitMs ?? PROVIDER_ANSWER_WAIT_MS;
   const clock = new AbortController();
@@ -106,16 +124,19 @@ async function send(provider: string, url: string, init: RequestInit, signal: Ab
       const headers = new Headers(init.headers);
       if (body.contentType && !headers.has("content-type")) headers.set("content-type", body.contentType);
       headers.set("content-length", String(body.bytes.byteLength));
+      const total = body.bytes.byteLength;
       let offset = 0;
       const stream = new ReadableStream<Uint8Array>({
         pull(controller) {
-          if (offset >= body.bytes.byteLength) {
+          if (offset >= total) {
             arm(answerWaitMs, true);
             return controller.close();
           }
           bump();
-          controller.enqueue(body.bytes.subarray(offset, offset + UPLOAD_SLICE));
-          offset += UPLOAD_SLICE;
+          const slice = body.bytes.subarray(offset, offset + UPLOAD_SLICE);
+          offset += slice.byteLength;
+          controller.enqueue(slice);
+          onUploadProgress?.(offset, total);
         },
       });
       finalInit = { ...finalInit, headers, body: stream, duplex: "half" };
@@ -146,8 +167,15 @@ async function send(provider: string, url: string, init: RequestInit, signal: Ab
  * it to another host. Times out per `timing` until the answer starts; the
  * caller owns reading the body.
  */
-export async function request(provider: string, url: string, init: RequestInit, signal?: AbortSignal, timing: RequestTiming = {}): Promise<Response> {
-  const sent = await send(provider, url, init, signal, timing);
+export async function request(
+  provider: string,
+  url: string,
+  init: RequestInit,
+  signal?: AbortSignal,
+  timing: RequestTiming = {},
+  onUploadProgress?: (sent: number, total: number) => void,
+): Promise<Response> {
+  const sent = await send(provider, url, init, signal, timing, onUploadProgress);
   sent.done();
   return sent.res;
 }
@@ -188,8 +216,9 @@ export async function requestJson<T = unknown>(
   signal?: AbortSignal,
   maxBytes: number = MAX_RESPONSE_BYTES,
   timing: RequestTiming = {},
+  onUploadProgress?: (sent: number, total: number) => void,
 ): Promise<T> {
-  const { res, timeoutError, bump, done } = await send(provider, url, init, signal, timing);
+  const { res, timeoutError, bump, done } = await send(provider, url, init, signal, timing, onUploadProgress);
   let text: string;
   try {
     text = await readCappedText(

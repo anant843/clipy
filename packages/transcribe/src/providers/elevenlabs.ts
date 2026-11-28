@@ -1,7 +1,7 @@
 /** ElevenLabs Scribe `/v1/speech-to-text`: word timestamps grouped into segments. */
 import { z } from "zod";
 import { readFile } from "node:fs/promises";
-import { joinUrl, ProviderError, requestJson } from "./http.js";
+import { joinUrl, ProviderError, requestJson, uploadProgress } from "./http.js";
 import { groupWordsIntoSegments, toTimeline } from "../chunking.js";
 import type { AudioInput, EngineOutput } from "./common.js";
 
@@ -35,6 +35,9 @@ export async function transcribeElevenLabs(
     joinUrl(config.baseUrl || ELEVENLABS_BASE_URL, "v1/speech-to-text"),
     { method: "POST", headers: { "xi-api-key": config.apiKey }, body: form },
     input.signal,
+    undefined,
+    undefined,
+    uploadProgress(input.onProgress, 0.9),
   );
   const parsed = Answer.safeParse(raw);
   if (!parsed.success) throw new ProviderError(provider, 200, "unexpected answer shape");
